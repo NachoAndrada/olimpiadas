@@ -58,7 +58,7 @@ p{margin:0 0 1rem;max-width:62ch}
 .toolbar{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin-top:1rem}
 .editbox{background:var(--panel);border-radius:12px;padding:1rem 1.2rem;margin-top:1rem}
 label{display:block;font-weight:600;margin:.9rem 0 .25rem}
-input[type=text],input[type=email],textarea,select{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:2px solid var(--line);border-radius:10px;padding:.6rem .8rem}
+input[type=text],input[type=email],input[type=date],input[type=time],textarea,select{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:2px solid var(--line);border-radius:10px;padding:.6rem .8rem}
 textarea{min-height:5rem;resize:vertical}
 .check{display:flex;gap:.6rem;align-items:flex-start;font-weight:400;margin-top:1rem}
 .check input{margin-top:.35rem}
@@ -81,6 +81,7 @@ tr.top td{font-weight:800}
 .res{list-style:none;padding:0;margin:.6rem 0 0}
 .res li{display:flex;justify-content:space-between;gap:1rem;align-items:center;padding:.5rem 0;border-bottom:1px solid var(--line)}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.dia{margin-top:1.8rem}
 @media (max-width:600px){.row2{grid-template-columns:1fr}}
 </style>
 </head>
@@ -91,6 +92,7 @@ tr.top td{font-weight:800}
   <nav aria-label="Principal">
     <a href="#inicio" data-nav="inicio">Inicio</a>
     <a href="#pruebas" data-nav="pruebas">Pruebas</a>
+    <a href="#calendario" data-nav="calendario">Calendario</a>
     <a href="#registro" data-nav="registro">Inscripción</a>
     <a href="#medallero" data-nav="medallero">Medallero</a>
   </nav>
@@ -149,7 +151,7 @@ tr.top td{font-weight:800}
     <p class="note">Los cambios se guardan solo en este navegador. Para fijarlos para todos, se edita la lista PRUEBAS_BASE en el código.</p>
   </div>
   <div class="grid" id="grid"></div>
-  <div class="row"><a class="btn" href="#registro">Siguiente: inscribirme</a><a class="btn ghost" href="#inicio">Volver</a></div>
+  <div class="row"><a class="btn" href="#calendario">Siguiente: ver el calendario</a><a class="btn ghost" href="#inicio">Volver</a></div>
 </section>
 
 <!-- REGISTRO -->
@@ -180,6 +182,31 @@ tr.top td{font-weight:800}
     </div>
   </div>
 </section>
+<!-- CALENDARIO -->
+<section data-view="calendario" hidden>
+  <h2>Calendario</h2>
+  <p class="lead">Cuándo y dónde se juega cada prueba. Las fechas se cierran cuando cuadremos la disponibilidad de todos los inscritos.</p>
+  <div id="agenda"></div>
+  <p class="note" id="calNota"></p>
+  <p class="note" id="calAviso">¿Eres el organizador? Inicia sesión en la pestaña Medallero y vuelve aquí para editar el calendario.</p>
+  <div class="editbox" id="calOrg" hidden>
+    <h3>Añadir al calendario</h3>
+    <form id="calForm" novalidate>
+      <div class="row2">
+        <div><label for="cFecha">Fecha</label><input type="date" id="cFecha" required></div>
+        <div><label for="cHora">Hora (opcional)</label><input type="time" id="cHora"></div>
+        <div><label for="cPrueba">Prueba</label><select id="cPrueba"></select></div>
+        <div><label for="cLugar">Lugar (opcional)</label><input type="text" id="cLugar"></div>
+      </div>
+      <label for="cNota">Nota (opcional)</label>
+      <input type="text" id="cNota" placeholder="Ejemplo: cada uno aporta su material">
+      <div class="row"><button class="btn small" type="submit">Añadir al calendario</button></div>
+    </form>
+    <p class="msg" id="calMsg" role="status" aria-live="polite"></p>
+  </div>
+  <div class="row"><a class="btn" href="#registro">Siguiente: inscribirme</a><a class="btn ghost" href="#pruebas">Volver</a></div>
+</section>
+
 <!-- MEDALLERO -->
 <section data-view="medallero" hidden>
   <h2>Medallero</h2>
@@ -253,13 +280,14 @@ const store = {
 };
 
 /* ===== Navegación por hash ===== */
-const VIEWS = ["inicio","pruebas","registro","medallero"];
+const VIEWS = ["inicio","pruebas","calendario","registro","medallero"];
 function route(){
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "inicio";
   document.querySelectorAll("[data-view]").forEach(s => s.hidden = s.dataset.view !== v);
   document.querySelectorAll("[data-nav]").forEach(a => a.dataset.nav === v ? a.setAttribute("aria-current","page") : a.removeAttribute("aria-current"));
   if(v === "registro") cargarInscritos();
   if(v === "medallero") cargarMedallero();
+  if(v === "calendario") cargarCalendario();
   window.scrollTo(0,0);
 }
 addEventListener("hashchange", route);
@@ -404,6 +432,53 @@ $("#resLista").addEventListener("click", async e => {
     else { store.set("resultados-demo",(store.get("resultados-demo")||[]).filter(r=>r.id!==b.dataset.rdel)); }
     cargarMedallero();
   }catch(err){ setOrg("No se pudo quitar el resultado.",false); }
+});
+
+/* ===== Calendario ===== */
+async function sesionOrg(){
+  if(!sb) return true;
+  try{ const {data} = await sb.auth.getSession(); return !!(data && data.session); }catch(e){ return false; }
+}
+function setCal(t,ok){ const m=$("#calMsg"); m.textContent=t; m.className="msg "+(ok?"ok":"err"); }
+async function leerCalendario(){
+  if(sb){ const {data,error} = await sb.from("calendario").select("*"); if(error) throw error; return data; }
+  return store.get("calendario-demo")||[];
+}
+async function cargarCalendario(){
+  const org = await sesionOrg();
+  let ev = [];
+  try{
+    ev = await leerCalendario();
+    $("#calNota").textContent = sb ? "" : "Modo demo: el calendario se guarda solo en este navegador. Conecta Supabase para compartirlo con todos.";
+  }catch(e){ $("#calNota").textContent = "No se pudo cargar el calendario. Si hay partido de fútbol, puede ser un bloqueo de tu operador: prueba más tarde o con datos del móvil."; }
+  ev.sort((a,b) => (a.fecha+(a.hora||"")).localeCompare(b.fecha+(b.hora||"")));
+  const dias = {};
+  ev.forEach(r => (dias[r.fecha] = dias[r.fecha] || []).push(r));
+  const fmt = d => { const s = new Date(d+"T12:00:00").toLocaleDateString("es-ES",{weekday:"long",day:"numeric",month:"long",year:"numeric"}); return s.charAt(0).toUpperCase()+s.slice(1); };
+  const claves = Object.keys(dias);
+  $("#agenda").innerHTML = claves.length ? claves.map(d => `<div class="dia"><h3>${esc(fmt(d))}</h3><ul class="res">` + dias[d].map(r => `<li><span>${r.hora ? `<strong>${esc(r.hora)}</strong> · ` : ""}${esc(r.prueba)}${r.lugar ? ` · ${esc(r.lugar)}` : ""}${r.nota ? `<br><span class="note">${esc(r.nota)}</span>` : ""}</span>${org ? `<button class="btn small ghost" type="button" data-cdel="${esc(r.id)}">Quitar</button>` : ""}</li>`).join("") + `</ul></div>`).join("") : "<p>Todavía no hay fechas. En cuanto cuadremos la disponibilidad de todos, aparecerán aquí.</p>";
+  $("#calOrg").hidden = !org;
+  $("#calAviso").hidden = org;
+  if(org) $("#cPrueba").innerHTML = pruebas.map(p => "<option>"+esc(p.n)+"</option>").join("");
+}
+$("#calForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const r = {fecha:$("#cFecha").value, hora:$("#cHora").value || null, prueba:$("#cPrueba").value, lugar:$("#cLugar").value.trim() || null, nota:$("#cNota").value.trim() || null};
+  if(!r.fecha){ return setCal("Elige una fecha.",false); }
+  if(!r.prueba){ return setCal("Añade primero alguna prueba en la pestaña Pruebas.",false); }
+  try{
+    if(sb){ const {error} = await sb.from("calendario").insert(r); if(error) throw error; }
+    else { const l = store.get("calendario-demo")||[]; r.id = String(Date.now()+Math.random()); l.push(r); store.set("calendario-demo",l); }
+    setCal("Añadido al calendario.",true); $("#cLugar").value = ""; $("#cNota").value = ""; cargarCalendario();
+  }catch(err){ setCal("No se pudo añadir. Comprueba que has iniciado sesión como organizador.",false); }
+});
+$("#agenda").addEventListener("click", async e => {
+  const b = e.target.closest("[data-cdel]"); if(!b) return;
+  try{
+    if(sb){ const {error} = await sb.from("calendario").delete().eq("id", b.dataset.cdel); if(error) throw error; }
+    else { store.set("calendario-demo",(store.get("calendario-demo")||[]).filter(r => r.id !== b.dataset.cdel)); }
+    cargarCalendario();
+  }catch(err){ setCal("No se pudo quitar la entrada.",false); }
 });
 
 pintarPruebas(); route();
