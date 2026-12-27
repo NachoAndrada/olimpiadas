@@ -44,6 +44,8 @@ p{margin:0 0 1rem;max-width:62ch}
 .stats strong{display:block;font-size:1.7rem;line-height:1.2}
 .card details{margin-top:.6rem;font-size:.9rem}
 .card summary{cursor:pointer;font-weight:600}
+.checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0 1rem;margin-top:.5rem}
+.checks .check{margin-top:.4rem}
 .btn.small{padding:.35rem .9rem;font-size:.9rem}
 .row{display:flex;flex-wrap:wrap;gap:.8rem;margin-top:1.2rem;align-items:center}
 .why{margin-top:3rem;display:grid;grid-template-columns:repeat(3,1fr);gap:1.5rem}
@@ -256,6 +258,15 @@ tr.top td{font-weight:800}
         </div>
         <div class="row"><button class="btn small" type="submit">Registrar resultado</button><button class="btn small ghost" type="button" id="logout" hidden>Cerrar sesión</button></div>
       </form>
+      <h3 style="margin-top:2rem">Apuntar gente a las pruebas</h3>
+      <form id="apuForm" novalidate>
+        <label for="aPrueba">Prueba</label>
+        <select id="aPrueba"></select>
+        <p class="note" style="margin:.8rem 0 0">Marca quién juega y pulsa Guardar. Para quitar a alguien, desmárcalo.</p>
+        <div class="checks" id="aLista"></div>
+        <div class="row"><button class="btn small" type="submit">Guardar jugadores</button></div>
+        <p class="msg" id="apuMsg" role="status" aria-live="polite"></p>
+      </form>
     </div>
     <p class="msg" id="orgMsg" role="status" aria-live="polite"></p>
   </div>
@@ -308,6 +319,7 @@ function route(){
   document.querySelectorAll("[data-nav]").forEach(a => a.dataset.nav === v ? a.setAttribute("aria-current","page") : a.removeAttribute("aria-current"));
   if(v === "registro") cargarInscritos();
   if(v === "medallero") cargarMedallero();
+  if(v === "pruebas") cargarApuntados();
   if(v === "participantes") cargarParticipantes();
   if(v === "calendario") cargarCalendario();
   window.scrollTo(0,0);
@@ -322,6 +334,7 @@ function pintarPruebas(){
     <article class="card ${esc(p.e||"")}">
       <h3>${esc(p.n)}</h3>
       <p>${esc(p.d||"")}</p>
+      ${jugadores(p.n).length ? `<p><strong>Juegan (${jugadores(p.n).length}):</strong> ${jugadores(p.n).map(esc).join(", ")}</p>` : ""}
       <span class="tag">${esc(p.m)}${p.e==="nueva" ? " · nueva" : p.e==="vuelve" ? " · vuelve de 2022" : ""}</span>
       ${editando ? `<div class="row"><button class="btn small ghost" type="button" data-del="${i}">Quitar</button></div>` : ""}
     </article>`).join("") || "<p>No hay pruebas todavía. Añade la primera.</p>";
@@ -425,6 +438,11 @@ async function prepararOrg(){
   if(esOrg){
     $("#rPrueba").innerHTML = pruebas.map(p=>"<option>"+esc(p.n)+"</option>").join("");
     $("#apodos").innerHTML = (await leerApodos()).map(a=>"<option value=\""+esc(a)+"\">").join("");
+    const sel = $("#aPrueba").value;
+    $("#aPrueba").innerHTML = pruebas.map(p=>"<option>"+esc(p.n)+"</option>").join("");
+    if(pruebas.some(p=>p.n===sel)) $("#aPrueba").value = sel;
+    await cargarApuntados();
+    await pintarChecks();
   }
 }
 $("#rConcepto").addEventListener("change", e => { const d = PUNTOS_DEF[e.target.value]; $("#rPuntos").value = d===undefined ? "" : d; });
@@ -501,6 +519,51 @@ $("#agenda").addEventListener("click", async e => {
     else { store.set("calendario-demo",(store.get("calendario-demo")||[]).filter(r => r.id !== b.dataset.cdel)); }
     cargarCalendario();
   }catch(err){ setCal("No se pudo quitar la entrada.",false); }
+});
+
+/* ===== Jugadores por prueba ===== */
+let apuntados = [], apuntadosOk = false;
+const jugadores = prueba => apuntados.filter(r => r.prueba === prueba).map(r => r.apodo).sort((a,b) => a.localeCompare(b,"es"));
+function setApu(t,ok){ const m=$("#apuMsg"); m.textContent=t; m.className="msg "+(ok?"ok":"err"); }
+async function cargarApuntados(){
+  try{
+    if(sb){ const {data,error} = await sb.from("apuntados").select("prueba,apodo"); if(error) throw error; apuntados = data; }
+    else apuntados = store.get("apuntados-demo")||[];
+    apuntadosOk = true;
+  }catch(e){ apuntadosOk = false; }
+  pintarPruebas();
+}
+async function pintarChecks(){
+  const prueba = $("#aPrueba").value;
+  const ya = jugadores(prueba);
+  const todos = [...new Set([...(await leerApodos()), ...ya])].sort((a,b) => a.localeCompare(b,"es"));
+  if($("#aPrueba").value !== prueba) return;
+  $("#aLista").innerHTML = todos.map(a => `<label class="check"><input type="checkbox" value="${esc(a)}" ${ya.includes(a) ? "checked" : ""}><span>${esc(a)}</span></label>`).join("") || "<p>Todavía no hay inscritos.</p>";
+  if(!apuntadosOk) setApu("No se pudo cargar la lista de jugadores. Revisa que la tabla apuntados exista en Supabase.",false);
+}
+$("#aPrueba").addEventListener("change", () => { setApu("",true); pintarChecks(); });
+$("#apuForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  if(!apuntadosOk){ return setApu("No se puede guardar hasta que cargue la lista. Recarga la página.",false); }
+  const prueba = $("#aPrueba").value;
+  const marcados = [...document.querySelectorAll("#aLista input:checked")].map(i => i.value);
+  const antes = jugadores(prueba);
+  const nuevos = marcados.filter(a => !antes.includes(a)).map(apodo => ({prueba,apodo}));
+  const quitar = antes.filter(a => !marcados.includes(a));
+  try{
+    if(sb){
+      if(nuevos.length){ const {error} = await sb.from("apuntados").insert(nuevos); if(error) throw error; }
+      if(quitar.length){
+        const {data,error} = await sb.from("apuntados").delete().eq("prueba",prueba).in("apodo",quitar).select();
+        if(error) throw error;
+        if(data.length < quitar.length) throw new Error("sin permiso");
+      }
+    } else {
+      store.set("apuntados-demo", apuntados.filter(r => r.prueba !== prueba).concat(marcados.map(apodo => ({prueba,apodo}))));
+    }
+    await cargarApuntados(); await pintarChecks();
+    setApu("Guardado: "+marcados.length+" en "+prueba+".",true);
+  }catch(err){ setApu("No se pudo guardar. Comprueba que has iniciado sesión como organizador.",false); }
 });
 
 /* ===== Participantes ===== */
