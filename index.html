@@ -573,18 +573,26 @@ async function cargarParticipantes(){
   let res = [], apodos = [], error = false;
   try{ res = await leerResultados(); }catch(e){ error = true; }
   try{ apodos = await leerApodos(); }catch(e){ error = true; }
+  await cargarApuntados(); if(!apuntadosOk) error = true;
   const t = {};
   const ficha = a => t[clave(a)] || (t[clave(a)] = {a,pts:0,Oro:0,Plata:0,Bronce:0,MVP:0,Amarilla:0,Roja:0,hist:[]});
   apodos.forEach(ficha);
+  apuntados.forEach(r => ficha(r.apodo));
   res.forEach(r => { const f = ficha(r.apodo); f[r.concepto]++; f.pts += Number(r.puntos)||0; f.hist.push(r); });
   fichas = Object.values(t).sort((x,y) => y.pts-x.pts || y.Oro-x.Oro || y.Plata-x.Plata || y.Bronce-x.Bronce || x.a.localeCompare(y.a,"es"));
   let pos = 0;
   fichas.forEach((f,i) => { const p = fichas[i-1]; if(!p || ["pts","Oro","Plata","Bronce"].some(k => p[k] !== f[k])) pos = i+1; f.pos = pos; });
   const suma = k => fichas.reduce((n,f) => n+f[k], 0);
-  $("#resumen").innerHTML = [["Participantes",fichas.length],["Pruebas con resultados",new Set(res.map(r=>r.prueba)).size],["Medallas",suma("Oro")+suma("Plata")+suma("Bronce")],["Amarillas",suma("Amarilla")],["Rojas",suma("Roja")]]
+  $("#resumen").innerHTML = [["Participantes",fichas.length],["Pruebas con resultados",new Set(res.map(r=>r.prueba)).size],["Medallas",suma("Oro")+suma("Plata")+suma("Bronce")],["Amarillas",suma("Amarilla")],["Rojas",suma("Roja")],["Sin apuntar",apuntadosOk ? fichas.filter(f => !apuntadoA(f.a).length).length : "?"]]
     .map(([n,v]) => `<div><strong>${v}</strong>${n}</div>`).join("");
   $("#partNota").textContent = error ? "No se pudieron cargar todos los datos. Prueba de nuevo en un momento." : "";
   pintarFichas();
+}
+const apuntadoA = apodo => apuntados.filter(r => clave(r.apodo) === clave(apodo)).map(r => r.prueba).sort((a,b) => a.localeCompare(b,"es"));
+function celdaApuntado(apodo){
+  if(!apuntadosOk) return "?";
+  const l = apuntadoA(apodo);
+  return l.length ? `<details><summary>${l.length} ${l.length === 1 ? "prueba" : "pruebas"}</summary><span class="note">${l.map(esc).join("<br>")}</span></details>` : `<strong style="color:var(--red)">Ninguna</strong>`;
 }
 function pintarFichas(){
   const q = clave($("#buscar").value);
@@ -594,9 +602,9 @@ function pintarFichas(){
       <td>${f.hist.length ? `<details><summary>${esc(f.a)}</summary><span class="note">${f.hist.slice().reverse().map(r => `${esc(r.concepto)} en ${esc(r.prueba)} (${Number(r.puntos)>0?"+":""}${Number(r.puntos)||0})`).join("<br>")}</span></details>` : esc(f.a)}</td>
       <td class="n"><strong>${f.pts}</strong></td>
       ${["Oro","Plata","Bronce","MVP","Amarilla","Roja"].map(k => `<td class="n">${f[k]}</td>`).join("")}
-      <td class="n">${new Set(f.hist.map(r=>r.prueba)).size}</td>
+      <td>${celdaApuntado(f.a)}</td>
     </tr>`).join("");
-  $("#fichas").innerHTML = "<tr><th>#</th><th>Mote</th>" + ["Puntos","Oro","Plata","Bronce","MVP","🟨 Amarillas","🟥 Rojas","Pruebas"].map(c => `<th class="n">${c}</th>`).join("") + "</tr>" +
+  $("#fichas").innerHTML = "<tr><th>#</th><th>Mote</th>" + ["Puntos","Oro","Plata","Bronce","MVP","🟨 Amarillas","🟥 Rojas"].map(c => `<th class="n">${c}</th>`).join("") + "<th>Apuntado a</th></tr>" +
     (filas || "<tr><td colspan=\"10\">No hay participantes que mostrar.</td></tr>");
 }
 $("#buscar").addEventListener("input", pintarFichas);
